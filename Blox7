@@ -1,0 +1,445 @@
+-- =================================================================
+-- 🚀 BLOX FRUITS REDZ HUB - FULL OPEN SOURCE SCRIPT (NO CUT / NO SKIP)
+-- =================================================================
+
+local redzlib = loadstring(game:HttpGet("https://raw.githubusercontent.com/redz-code/RedzLibV5/main/Source.Lua"))()
+
+local Window = redzlib:MakeWindow({
+  Title = "Blox Fruits | Redz Hub Full Version",
+  SubTitle = "by Redz Code & Assistant",
+  SaveFolder = "RedzHub_BloxFruits_Config"
+})
+
+-- Roblox Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualUser = game:GetService("VirtualUser")
+local TweenService = game:GetService("TweenService")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+-- Global Configurations & Settings State
+local Config = {
+   AutoFarmLevel = false,
+   FastAttack = false,
+   AutoBuso = false,
+   AutoChest = false,
+   SkillAimbot = false,
+   ESPPlayer = false,
+   ESPFruit = false,
+   FOVRadius = 150
+}
+
+local lockedTargetPlayer = nil
+
+-- Remotes ( Blox Fruits Core Remotes )
+local CommF = ReplicatedStorage:WaitForChild("Remotes", 5) and ReplicatedStorage.Remotes:WaitForChild("CommF_", 5)
+local NetFolder = ReplicatedStorage:WaitForChild("Modules", 5) and ReplicatedStorage.Modules:WaitForChild("Net", 5)
+local RegisterAttack = NetFolder and NetFolder:WaitForChild("RegisterAttack", 5)
+local RegisterHit = NetFolder and NetFolder:WaitForChild("RegisterHit", 5)
+
+-- -----------------------------------------------------------------
+-- 🎨 2D Overlay Visuals (FOV & Tracer Line)
+-- -----------------------------------------------------------------
+local FovCircle = Drawing.new("Circle")
+FovCircle.Color = Color3.fromRGB(255, 0, 80)
+FovCircle.Thickness = 1.5
+FovCircle.NumSides = 60
+FovCircle.Radius = Config.FOVRadius
+FovCircle.Filled = false
+FovCircle.Visible = false
+
+local TracerLine = Drawing.new("Line")
+TracerLine.Color = Color3.fromRGB(255, 255, 0)
+TracerLine.Thickness = 2
+TracerLine.Transparency = 1
+TracerLine.Visible = false
+
+-- -----------------------------------------------------------------
+-- 🛠️ Core Engine Functions
+-- -----------------------------------------------------------------
+
+local function getClosestPlayerInFOV()
+   local closest = nil
+   local shortestDistance = Config.FOVRadius
+   local viewportCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+   for _, p in pairs(Players:GetPlayers()) do
+      if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+         local hum = p.Character:FindFirstChildOfClass("Humanoid")
+         if hum and hum.Health > 0 then
+            local hrp = p.Character.HumanoidRootPart
+            local screenPos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+            if onScreen then
+               local mousePos = Vector2.new(screenPos.X, screenPos.Y)
+               local distFromCenter = (mousePos - viewportCenter).Magnitude
+               if distFromCenter < shortestDistance then
+                  shortestDistance = distFromCenter
+                  closest = p
+               end
+            end
+         end
+      end
+   end
+   return closest
+end
+
+local function aimAt(targetPlayer)
+   if targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart") then
+      local tPos = targetPlayer.Character.HumanoidRootPart.Position
+      Camera.CFrame = CFrame.new(Camera.CFrame.Position, tPos)
+      if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+         local myHRP = LocalPlayer.Character.HumanoidRootPart
+         myHRP.CFrame = CFrame.new(myHRP.Position, Vector3.new(tPos.X, myHRP.Position.Y, tPos.Z))
+      end
+   end
+end
+
+local function getCloseEnemies()
+   local targets = {}
+   local char = LocalPlayer.Character
+   if not (char and char:FindFirstChild("HumanoidRootPart")) then return targets end
+   local myPos = char.HumanoidRootPart.Position
+   
+   local enemies = Workspace:FindFirstChild("Enemies")
+   if enemies then
+      for _, mob in pairs(enemies:GetChildren()) do
+         if mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 and mob:FindFirstChild("HumanoidRootPart") then
+            if (mob.HumanoidRootPart.Position - myPos).Magnitude <= 40 then
+               table.insert(targets, mob.HumanoidRootPart)
+            end
+         end
+      end
+   end
+   
+   for _, p in pairs(Players:GetPlayers()) do
+      if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("Humanoid") and p.Character.Humanoid.Health > 0 then
+         if p.Character:FindFirstChild("HumanoidRootPart") then
+            if (p.Character.HumanoidRootPart.Position - myPos).Magnitude <= 40 then
+               table.insert(targets, p.Character.HumanoidRootPart)
+            end
+         end
+      end
+   end
+   return targets
+end
+
+-- -----------------------------------------------------------------
+-- ⚡ Input Event Handling (Skill Lock Hotkeys)
+-- -----------------------------------------------------------------
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+   if gameProcessed then return end
+   if Config.SkillAimbot then
+      local skillKeys = {
+         Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, 
+         Enum.KeyCode.V, Enum.KeyCode.F, Enum.UserInputType.MouseButton1
+      }
+      for _, key in ipairs(skillKeys) do
+         if input.KeyCode == key or input.UserInputType == key then
+            if not lockedTargetPlayer or not lockedTargetPlayer.Parent or not lockedTargetPlayer.Character then
+               lockedTargetPlayer = getClosestPlayerInFOV()
+            else
+               local hum = lockedTargetPlayer.Character:FindFirstChildOfClass("Humanoid")
+               if not hum or hum.Health <= 0 then
+                  lockedTargetPlayer = getClosestPlayerInFOV()
+               end
+            end
+            if lockedTargetPlayer then aimAt(lockedTargetPlayer) end
+            break
+         end
+      end
+   end
+end)
+
+-- -----------------------------------------------------------------
+-- 🔄 Background Fast Attack & Main Threads
+-- -----------------------------------------------------------------
+
+-- Fast Attack Loop (Redz Engine Method)
+task.spawn(function()
+   while true do
+      task.wait(0.04)
+      if Config.FastAttack then
+         pcall(function()
+            local char = LocalPlayer.Character
+            if char and char:FindFirstChildOfClass("Tool") then
+               local targets = getCloseEnemies()
+               if #targets > 0 then
+                  if RegisterAttack then RegisterAttack:FireServer(0) end
+                  if RegisterHit then
+                     for _, targetPart in ipairs(targets) do
+                        RegisterHit:FireServer(targetPart, {targetPart})
+                     end
+                  end
+                  VirtualUser:CaptureController()
+                  VirtualUser:ClickButton1(Vector2.new(500, 500))
+               end
+            end
+         end)
+      end
+   end
+end)
+
+-- Auto Buso Loop
+task.spawn(function()
+   while true do
+      task.wait(2)
+      if Config.AutoBuso and LocalPlayer.Character then
+         if not LocalPlayer.Character:FindFirstChild("HasBuso") and CommF then
+            pcall(function() CommF:InvokeServer("Buso") end)
+         end
+      end
+   end
+end)
+
+-- Auto Chest Loop
+task.spawn(function()
+   while true do
+      task.wait(0.5)
+      if Config.AutoChest and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+         for _, v in pairs(Workspace:GetChildren()) do
+            if Config.AutoChest and v.Name:find("Chest") then
+               local part = v:IsA("Model") and v.PrimaryPart or v
+               if part and part:IsA("BasePart") then
+                  LocalPlayer.Character.HumanoidRootPart.CFrame = part.CFrame + Vector3.new(0, 3, 0)
+                  task.wait(0.3)
+               end
+            end
+         end
+      end
+   end
+end)
+
+-- Auto Farm Level Loop
+task.spawn(function()
+   while true do
+      task.wait(0.2)
+      if Config.AutoFarmLevel and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+         local enemies = Workspace:FindFirstChild("Enemies")
+         if enemies then
+            for _, mob in pairs(enemies:GetChildren()) do
+               if Config.AutoFarmLevel and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 and mob:FindFirstChild("HumanoidRootPart") then
+                  repeat
+                     task.wait()
+                     if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") and mob:FindFirstChild("HumanoidRootPart") then
+                        LocalPlayer.Character.HumanoidRootPart.CFrame = mob.HumanoidRootPart.CFrame * CFrame.new(0, 11, 0) * CFrame.Angles(math.rad(-90), 0, 0)
+                     end
+                  until not Config.AutoFarmLevel or not mob or not mob:FindFirstChild("Humanoid") or mob.Humanoid.Health <= 0
+               end
+            end
+         end
+      end
+   end
+end)
+
+-- RenderStepped Visuals Loop
+RunService.RenderStepped:Connect(function()
+   local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+   
+   FovCircle.Position = screenCenter
+   FovCircle.Radius = Config.FOVRadius
+   FovCircle.Visible = Config.SkillAimbot
+
+   if Config.SkillAimbot and lockedTargetPlayer and lockedTargetPlayer.Character and lockedTargetPlayer.Character:FindFirstChild("HumanoidRootPart") then
+      local tHRP = lockedTargetPlayer.Character.HumanoidRootPart
+      local screenPos, onScreen = Camera:WorldToViewportPoint(tHRP.Position)
+      if onScreen then
+         TracerLine.Start = screenCenter
+         TracerLine.To = Vector2.new(screenPos.X, screenPos.Y)
+         TracerLine.Visible = true
+      else
+         TracerLine.Visible = false
+      end
+   else
+      TracerLine.Visible = false
+   end
+
+   -- ESP Players
+   if Config.ESPPlayer then
+      local myHRP = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+      for _, p in pairs(Players:GetPlayers()) do
+         if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("Head") and myHRP then
+            local head = p.Character.Head
+            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+            local espGui = head:FindFirstChild("Redz_ESP") or Instance.new("BillboardGui", head)
+            espGui.Name = "Redz_ESP"
+            espGui.Size = UDim2.new(0, 200, 0, 50)
+            espGui.StudsOffset = Vector3.new(0, 3, 0)
+            espGui.AlwaysOnTop = true
+            
+            local txt = espGui:FindFirstChild("TextLabel") or Instance.new("TextLabel", espGui)
+            txt.Size = UDim2.new(1, 0, 1, 0)
+            txt.BackgroundTransparency = 1
+            txt.TextColor3 = Color3.fromRGB(255, 255, 255)
+            txt.TextStrokeTransparency = 0
+            
+            if hum then
+               local dist = math.floor((head.Position - myHRP.Position).Magnitude)
+               local tool = p.Character:FindFirstChildOfClass("Tool")
+               txt.Text = string.format("👤 %s\n❤️ %d%% | 📏 %dm\n⚔️ %s", p.DisplayName, math.floor((hum.Health/hum.MaxHealth)*100), dist, tool and tool.Name or "None")
+            end
+         end
+      end
+   end
+
+   -- ESP Fruits
+   if Config.ESPFruit then
+      for _, v in pairs(Workspace:GetChildren()) do
+         if v:IsA("Tool") or v.Name:lower():find("fruit") then
+            local handle = v:FindFirstChild("Handle") or v.PrimaryPart
+            if handle and not handle:FindFirstChild("FruitESP") then
+               local bgui = Instance.new("BillboardGui", handle)
+               bgui.Name = "FruitESP"
+               bgui.Size = UDim2.new(0, 150, 0, 30)
+               bgui.AlwaysOnTop = true
+               local txt = Instance.new("TextLabel", bgui)
+               txt.Size = UDim2.new(1, 0, 1, 0)
+               txt.BackgroundTransparency = 1
+               txt.TextColor3 = Color3.fromRGB(255, 215, 0)
+               txt.Text = "🍎 " .. v.Name
+            end
+         end
+      end
+   end
+end)
+
+-- -----------------------------------------------------------------
+-- 📱 REDZ HUB UI TABS & CONTROLS
+-- -----------------------------------------------------------------
+
+local MainTab     = Window:MakeTab({"Main / Farm", "home"})
+local PvpTab      = Window:MakeTab({"PvP & Aimbot", "swords"})
+local FruitTab    = Window:MakeTab({"Fruit & Items", "cherry"})
+local VisualTab   = Window:MakeTab({"Visuals / ESP", "eye"})
+local TeleportTab = Window:MakeTab({"Teleports", "map-pin"})
+
+-- --- MAIN TAB ---
+MainTab:AddSection({"Farm Settings"})
+
+MainTab:AddToggle({
+  Name = "Auto Farm Level",
+  Description = "ฟาร์มเลเวลอัตโนมัติตัวลอยเหนือหัวมอน",
+  Default = false,
+  Callback = function(v) Config.AutoFarmLevel = v end
+})
+
+MainTab:AddToggle({
+  Name = "Fast Attack (Redz Engine)",
+  Description = "ฟันไวยับผ่าน Remote เสถียรไม่หลุด",
+  Default = false,
+  Callback = function(v) Config.FastAttack = v end
+})
+
+MainTab:AddToggle({
+  Name = "Auto Buso Haki",
+  Description = "เปิดฮาคิเกราะอัตโนมัติเมื่อตัวเกิด",
+  Default = false,
+  Callback = function(v) Config.AutoBuso = v end
+})
+
+MainTab:AddToggle({
+  Name = "Auto Farm Chests",
+  Description = "วาร์ปเก็บกล่องเงินทั่วแผนที่",
+  Default = false,
+  Callback = function(v) Config.AutoChest = v end
+})
+
+-- --- PVP TAB ---
+PvpTab:AddSection({"Aimbot & Lock System"})
+
+PvpTab:AddToggle({
+  Name = "Enable Skill Aimbot",
+  Description = "ล็อคเป้าหมายคนเดียวเมื่อกดใช้สกิล Z, X, C, V, F",
+  Default = false,
+  Callback = function(v) 
+     Config.SkillAimbot = v 
+     if not v then lockedTargetPlayer = nil end
+  end
+})
+
+PvpTab:AddButton({
+  Name = "Reset Target Lock",
+  Callback = function()
+     lockedTargetPlayer = nil
+  end
+})
+
+PvpTab:AddSlider({
+  Name = "FOV Circle Radius",
+  Min = 50,
+  Max = 500,
+  Increase = 10,
+  Default = 150,
+  Callback = function(v) Config.FOVRadius = v end
+})
+
+-- --- FRUIT TAB ---
+FruitTab:AddSection({"Fruit System"})
+
+FruitTab:AddButton({
+  Name = "Random Fruit (สุ่มผลปีศาจ)",
+  Callback = function()
+     if CommF then
+        CommF:InvokeServer("Cousin", "Buy")
+     end
+  end
+})
+
+FruitTab:AddButton({
+  Name = "Teleport to All Fruits",
+  Callback = function()
+     local char = LocalPlayer.Character
+     if char and char:FindFirstChild("HumanoidRootPart") then
+        for _, v in pairs(Workspace:GetChildren()) do
+           if v:IsA("Tool") or v.Name:lower():find("fruit") then
+              local handle = v:FindFirstChild("Handle") or v.PrimaryPart
+              if handle then
+                 char.HumanoidRootPart.CFrame = handle.CFrame
+                 task.wait(0.5)
+              end
+           end
+        end
+     end
+  end
+})
+
+-- --- VISUALS TAB ---
+VisualTab:AddSection({"ESP Visuals"})
+
+VisualTab:AddToggle({
+  Name = "ESP Players (ชื่อ, เลือด, ระยะ, อาวุธ)",
+  Default = false,
+  Callback = function(v)
+     Config.ESPPlayer = v
+     if not v then
+        for _, p in pairs(Players:GetPlayers()) do
+           if p.Character and p.Character:FindFirstChild("Head") and p.Character.Head:FindFirstChild("Redz_ESP") then
+              p.Character.Head.Redz_ESP:Destroy()
+           end
+        end
+     end
+  end
+})
+
+VisualTab:AddToggle({
+  Name = "ESP Drop Fruits",
+  Default = false,
+  Callback = function(v) Config.ESPFruit = v end
+})
+
+-- --- TELEPORT TAB ---
+TeleportTab:AddSection({"Fast Teleport"})
+
+TeleportTab:AddButton({
+  Name = "Teleport to Cafe / Mansion",
+  Callback = function()
+     if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+        LocalPlayer.Character.HumanoidRootPart.CFrame = CFrame.new(-380, 73, 290)
+     end
+  end
+})
+
